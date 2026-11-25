@@ -1,0 +1,30 @@
+name: Doris
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    macOS: "27.0"
+packages:
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts
+    from: 1.10.0
+targets:
+  Doris:
+    type: application
+    platform: macOS
+    sources: [Doris]
+    dependencies:
+      - package: KeyboardShortcuts
+    info:
+      path: Doris/Info.plist
+      properties:
+        CFBundleDisplayName: Doris
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        LSUIElement: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.doris
+        SWIFT_VERSION: "6.0"
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        CODE_SIGN_STYLE: Automatic
