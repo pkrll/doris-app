@@ -3,3 +3,9 @@ build/
 DerivedData/
 xcuserdata/
 *.xcodeproj/
+
+# Signing and keys
+*.p12
+*.p8
+*.mobileprovision
+Config/Signing.local.xcconfig

@@ -1,0 +1,12 @@
+// Bundle ID and team. These placeholders are enough to build.
+// For a signed build (scripts/release.sh), the real values are in Signing.local.xcconfig next to
+// this file, not committed, which scripts/signing-config.sh writes.
+
+PRODUCT_BUNDLE_IDENTIFIER = com.example.doris
+DEVELOPMENT_TEAM =
+
+// Identity for macOS Debug builds (project.yml): sign to run locally with no team, the usual identity with one.
+LOCAL_MAC_IDENTITY = $(LOCAL_MAC_IDENTITY_$(DEVELOPMENT_TEAM):default=iPhone Developer)
+LOCAL_MAC_IDENTITY_ = -
+
+#include? "Signing.local.xcconfig"
