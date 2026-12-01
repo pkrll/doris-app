@@ -42,6 +42,7 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_APP_SANDBOX: NO
         CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         Debug:
           # Signs to run locally on a Mac with no team (Config/Signing.xcconfig), so the placeholders build on any
