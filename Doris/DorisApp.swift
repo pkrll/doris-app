@@ -44,13 +44,35 @@ private struct MenuContent: View {
         }
         Divider()
         Button("Settings…") {
-            NSApp.activate()
             openSettings()
+            focusSettingsWindow(retryIfMissing: true)
         }
         .keyboardShortcut(",")
         Button("Quit Doris") {
             NSApp.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+
+    /// Brings the Settings window to the active Space and focuses it.
+    /// Deferred to the default run loop mode so it runs after the menu
+    /// bar menu has finished tracking and closed.
+    private func focusSettingsWindow(retryIfMissing: Bool) {
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated {
+                guard let window = NSApp.windows.first(where: {
+                    $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window"
+                }) else {
+                    if retryIfMissing {
+                        focusSettingsWindow(retryIfMissing: false)
+                    }
+                    return
+                }
+                window.collectionBehavior.insert(.moveToActiveSpace)
+                NSApp.activate()
+                window.makeKeyAndOrderFront(nil)
+                window.orderFrontRegardless()
+            }
+        }
     }
 }
