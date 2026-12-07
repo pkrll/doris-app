@@ -6,12 +6,14 @@ enum WindowAction: String, CaseIterable, Identifiable {
     case topLeftQuarter, topRightQuarter, bottomLeftQuarter, bottomRightQuarter
     case firstThird, centerThird, lastThird, firstTwoThirds, lastTwoThirds
     case maximize, airyMaximize, center, restore
+    case nextDisplay, previousDisplay
 
     enum Group: String, CaseIterable {
         case halves = "Halves"
         case quarters = "Quarters"
         case thirds = "Thirds"
         case other = "Other"
+        case displays = "Displays"
 
         var actions: [WindowAction] {
             WindowAction.allCases.filter { $0.group == self }
@@ -26,6 +28,7 @@ enum WindowAction: String, CaseIterable, Identifiable {
         case .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter: .quarters
         case .firstThird, .centerThird, .lastThird, .firstTwoThirds, .lastTwoThirds: .thirds
         case .maximize, .airyMaximize, .center, .restore: .other
+        case .nextDisplay, .previousDisplay: .displays
         }
     }
 
@@ -48,10 +51,12 @@ enum WindowAction: String, CaseIterable, Identifiable {
         case .airyMaximize: "Airy Maximize"
         case .center: "Center"
         case .restore: "Restore"
+        case .nextDisplay: "Next Display"
+        case .previousDisplay: "Previous Display"
         }
     }
 
-    private var defaultShortcut: KeyboardShortcuts.Shortcut {
+    private var defaultShortcut: KeyboardShortcuts.Shortcut? {
         let key: KeyboardShortcuts.Key
         var modifiers: NSEvent.ModifierFlags = [.control, .option]
         switch self {
@@ -74,6 +79,7 @@ enum WindowAction: String, CaseIterable, Identifiable {
             modifiers.insert(.shift)
         case .center: key = .c
         case .restore: key = .delete
+        case .nextDisplay, .previousDisplay: return nil
         }
         return KeyboardShortcuts.Shortcut(key, modifiers: modifiers)
     }
@@ -88,7 +94,8 @@ enum WindowAction: String, CaseIterable, Identifiable {
         Self.shortcutNames[self]!
     }
 
-    /// Target frame in Accessibility coordinates (top-left origin). Returns nil for `.restore`.
+    /// Target frame in Accessibility coordinates (top-left origin).
+    /// Returns nil for `.restore` and the display actions, which `WindowMover` handles itself.
     func targetFrame(current: CGRect, screen: CGRect, gap: CGFloat, airyPadding: CGFloat) -> CGRect? {
         // Inset the screen by half a gap, then each cell by half a gap,
         // so outer edges and the space between windows both end up one gap wide.
@@ -128,7 +135,7 @@ enum WindowAction: String, CaseIterable, Identifiable {
             let width = min(current.width, bounds.width)
             let height = min(current.height, bounds.height)
             return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height).integral
-        case .restore:
+        case .restore, .nextDisplay, .previousDisplay:
             return nil
         }
     }

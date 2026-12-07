@@ -9,6 +9,8 @@ final class WindowMover {
     private var restoreFrames: [WindowKey: CGRect] = [:]
     /// Frame we last put each window in, to tell whether the user has moved it since.
     private var lastSetFrames: [WindowKey: CGRect] = [:]
+    /// Layout action we last applied to each window, re-applied when it moves to another display.
+    private var lastActions: [WindowKey: WindowAction] = [:]
 
     func perform(_ action: WindowAction) {
         guard Accessibility.isTrusted else {
@@ -24,7 +26,13 @@ final class WindowMover {
         if action == .restore {
             guard let previous = restoreFrames.removeValue(forKey: key) else { return }
             lastSetFrames[key] = nil
+            lastActions[key] = nil
             setFrame(previous, of: window)
+            return
+        }
+
+        if action == .nextDisplay || action == .previousDisplay {
+            moveToAdjacentDisplay(window, key: key, current: current, forward: action == .nextDisplay)
             return
         }
 
@@ -42,6 +50,48 @@ final class WindowMover {
         }
         setFrame(target, of: window)
         lastSetFrames[key] = frame(of: window)
+        lastActions[key] = action
+    }
+
+    /// Moves the window to the display left or right of its current one, wrapping around.
+    /// Re-applies the last layout action if the window hasn't been moved since; otherwise
+    /// keeps its position and size relative to the display.
+    private func moveToAdjacentDisplay(_ window: AXUIElement, key: WindowKey, current: CGRect, forward: Bool) {
+        let screens = visibleFrames().sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }
+        guard screens.count > 1,
+              let index = screens.indices.max(by: { overlap(screens[$0], current) < overlap(screens[$1], current) })
+        else {
+            NSSound.beep()
+            return
+        }
+        let source = screens[index]
+        let destination = screens[(index + (forward ? 1 : screens.count - 1)) % screens.count]
+
+        let untouched = lastSetFrames[key] == current
+        let layout = untouched ? lastActions[key] : nil
+        let target: CGRect
+        if let layout, let frame = layout.targetFrame(
+            current: current,
+            screen: destination,
+            gap: Preferences.windowGap,
+            airyPadding: Preferences.airyPadding
+        ) {
+            target = frame
+        } else {
+            target = CGRect(
+                x: destination.minX + (current.minX - source.minX) / source.width * destination.width,
+                y: destination.minY + (current.minY - source.minY) / source.height * destination.height,
+                width: current.width / source.width * destination.width,
+                height: current.height / source.height * destination.height
+            ).integral
+        }
+
+        if !untouched {
+            restoreFrames[key] = current
+        }
+        setFrame(target, of: window)
+        lastSetFrames[key] = frame(of: window)
+        lastActions[key] = layout
     }
 
     // MARK: - Accessibility
@@ -113,12 +163,16 @@ final class WindowMover {
 
     /// Visible frame, in Accessibility coordinates, of the screen holding most of `windowFrame`.
     private func visibleFrame(for windowFrame: CGRect) -> CGRect? {
-        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return nil }
-        let frames = NSScreen.screens.map { screen in
+        visibleFrames().max { overlap($0, windowFrame) < overlap($1, windowFrame) }
+    }
+
+    /// Visible frames of all screens, in Accessibility coordinates.
+    private func visibleFrames() -> [CGRect] {
+        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return [] }
+        return NSScreen.screens.map { screen in
             let visible = screen.visibleFrame
             return CGRect(x: visible.minX, y: primaryHeight - visible.maxY, width: visible.width, height: visible.height)
         }
-        return frames.max { overlap($0, windowFrame) < overlap($1, windowFrame) }
     }
 
     private func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
