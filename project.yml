@@ -18,7 +18,7 @@ packages:
 settings:
   base:
     # The app's version. Only a release commit, made by scripts/release.sh, raises it.
-    MARKETING_VERSION: "1.1.1"
+    MARKETING_VERSION: "1.2.0"
     CURRENT_PROJECT_VERSION: "1"
 
 targets:
