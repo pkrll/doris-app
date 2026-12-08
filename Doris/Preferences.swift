@@ -4,11 +4,13 @@ import ApplicationServices
 enum Preferences {
     static let windowGapKey = "windowGap"
     static let airyPaddingKey = "airyPadding"
+    static let animateWindowsKey = "animateWindows"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
             windowGapKey: 0.0,
             airyPaddingKey: 10.0,
+            animateWindowsKey: true,
         ])
     }
 
@@ -19,6 +21,10 @@ enum Preferences {
     /// Padding on each side, as a percentage of the screen size.
     static var airyPadding: CGFloat {
         UserDefaults.standard.double(forKey: airyPaddingKey)
+    }
+
+    static var animateWindows: Bool {
+        UserDefaults.standard.bool(forKey: animateWindowsKey)
     }
 }
 

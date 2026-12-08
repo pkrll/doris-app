@@ -19,6 +19,7 @@ struct SettingsView: View {
 private struct GeneralSettingsView: View {
     @AppStorage(Preferences.windowGapKey) private var windowGap = 0.0
     @AppStorage(Preferences.airyPaddingKey) private var airyPadding = 10.0
+    @AppStorage(Preferences.animateWindowsKey) private var animateWindows = true
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var isTrusted = Accessibility.isTrusted
 
@@ -71,6 +72,7 @@ private struct GeneralSettingsView: View {
                             .frame(width: 44, alignment: .trailing)
                     }
                 }
+                Toggle("Animate window movement", isOn: $animateWindows)
             }
         }
         .formStyle(.grouped)

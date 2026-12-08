@@ -11,28 +11,34 @@ final class WindowMover {
     private var lastSetFrames: [WindowKey: CGRect] = [:]
     /// Layout action we last applied to each window, re-applied when it moves to another display.
     private var lastActions: [WindowKey: WindowAction] = [:]
+    /// The window move currently being animated, if any.
+    private var animation: Animation?
+
+    private static let animationDuration: Duration = .milliseconds(200)
 
     func perform(_ action: WindowAction) {
         guard Accessibility.isTrusted else {
             Accessibility.promptIfNeeded()
             return
         }
-        guard let window = focusedWindow(), let current = frame(of: window) else {
+        guard let window = focusedWindow(), let actual = frame(of: window) else {
             NSSound.beep()
             return
         }
         let key = WindowKey(element: window)
+        // A window still animating is treated as if it had already reached its target.
+        let current = animation?.key == key ? animation?.target ?? actual : actual
 
         if action == .restore {
             guard let previous = restoreFrames.removeValue(forKey: key) else { return }
             lastSetFrames[key] = nil
             lastActions[key] = nil
-            setFrame(previous, of: window)
+            move(window, key: key, from: actual, to: previous)
             return
         }
 
         if action == .nextDisplay || action == .previousDisplay {
-            moveToAdjacentDisplay(window, key: key, current: current, forward: action == .nextDisplay)
+            moveToAdjacentDisplay(window, key: key, current: current, actual: actual, forward: action == .nextDisplay)
             return
         }
 
@@ -48,15 +54,22 @@ final class WindowMover {
         if lastSetFrames[key] != current {
             restoreFrames[key] = current
         }
-        setFrame(target, of: window)
-        lastSetFrames[key] = frame(of: window)
+        lastSetFrames[key] = target
         lastActions[key] = action
+        move(window, key: key, from: actual, to: target)
     }
 
     /// Moves the window to the display left or right of its current one, wrapping around.
     /// Re-applies the last layout action if the window hasn't been moved since; otherwise
     /// keeps its position and size relative to the display.
-    private func moveToAdjacentDisplay(_ window: AXUIElement, key: WindowKey, current: CGRect, forward: Bool) {
+    /// `current` is the frame to lay out from; `actual` is where the window is right now.
+    private func moveToAdjacentDisplay(
+        _ window: AXUIElement,
+        key: WindowKey,
+        current: CGRect,
+        actual: CGRect,
+        forward: Bool
+    ) {
         let screens = visibleFrames().sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }
         guard screens.count > 1,
               let index = screens.indices.max(by: { overlap(screens[$0], current) < overlap(screens[$1], current) })
@@ -89,9 +102,72 @@ final class WindowMover {
         if !untouched {
             restoreFrames[key] = current
         }
-        setFrame(target, of: window)
-        lastSetFrames[key] = frame(of: window)
+        lastSetFrames[key] = target
         lastActions[key] = layout
+        move(window, key: key, from: actual, to: target)
+    }
+
+    // MARK: - Animation
+
+    /// Moves `window` from `start` to `target`, animated if enabled in preferences.
+    /// Any running animation is stopped first: the same window carries on from where it is,
+    /// another window jumps straight to its target.
+    private func move(_ window: AXUIElement, key: WindowKey, from start: CGRect, to target: CGRect) {
+        if let running = animation {
+            running.task?.cancel()
+            if running.key == key {
+                animation = nil
+                restoreEnhancedUserInterface(running.enhancedApp)
+            } else {
+                finish(running)
+            }
+        }
+
+        guard Preferences.animateWindows, start != target else {
+            setFrame(target, of: window)
+            recordActualFrame(of: window, key: key, target: target)
+            return
+        }
+
+        let new = Animation(key: key, window: window, target: target, enhancedApp: disableEnhancedUserInterface(for: window))
+        animation = new
+        new.task = Task {
+            let clock = ContinuousClock()
+            let startTime = clock.now
+            while true {
+                let progress = min((clock.now - startTime) / Self.animationDuration, 1)
+                if progress >= 1 { break }
+                let eased = 1 - pow(1 - progress, 3) // Cubic ease-out.
+                applyIntermediateFrame(interpolate(start, target, CGFloat(eased)), to: window)
+                try? await Task.sleep(for: .milliseconds(16))
+                if Task.isCancelled { return }
+            }
+            finish(new)
+        }
+    }
+
+    /// Puts the animated window at its target and ends the animation.
+    private func finish(_ finished: Animation) {
+        guard animation === finished else { return }
+        animation = nil
+        applyFrame(finished.target, to: finished.window)
+        restoreEnhancedUserInterface(finished.enhancedApp)
+        recordActualFrame(of: finished.window, key: finished.key, target: finished.target)
+    }
+
+    /// Apps may adjust the frame we ask for, so remember where the window actually ended up.
+    private func recordActualFrame(of window: AXUIElement, key: WindowKey, target: CGRect) {
+        guard lastSetFrames[key] == target else { return }
+        lastSetFrames[key] = frame(of: window)
+    }
+
+    private func interpolate(_ from: CGRect, _ to: CGRect, _ fraction: CGFloat) -> CGRect {
+        CGRect(
+            x: (from.minX + (to.minX - from.minX) * fraction).rounded(),
+            y: (from.minY + (to.minY - from.minY) * fraction).rounded(),
+            width: (from.width + (to.width - from.width) * fraction).rounded(),
+            height: (from.height + (to.height - from.height) * fraction).rounded()
+        )
     }
 
     // MARK: - Accessibility
@@ -119,24 +195,45 @@ final class WindowMover {
     }
 
     private func setFrame(_ frame: CGRect, of window: AXUIElement) {
-        // Enhanced user interface (enabled by e.g. VoiceOver) makes some apps animate
-        // and ignore frame changes, so turn it off while we move the window.
+        let enhancedApp = disableEnhancedUserInterface(for: window)
+        defer { restoreEnhancedUserInterface(enhancedApp) }
+        applyFrame(frame, to: window)
+    }
+
+    /// Enhanced user interface (enabled by e.g. VoiceOver) makes some apps animate
+    /// and ignore frame changes, so it's turned off while we move a window.
+    /// Returns the app element to hand back to `restoreEnhancedUserInterface` if it was on.
+    private func disableEnhancedUserInterface(for window: AXUIElement) -> AXUIElement? {
         var pid: pid_t = 0
         AXUIElementGetPid(window, &pid)
         let appElement = AXUIElementCreateApplication(pid)
-        let enhancedAttribute = "AXEnhancedUserInterface" as CFString
         var enhanced: CFTypeRef?
-        AXUIElementCopyAttributeValue(appElement, enhancedAttribute, &enhanced)
-        let wasEnhanced = (enhanced as? Bool) == true
-        if wasEnhanced {
-            AXUIElementSetAttributeValue(appElement, enhancedAttribute, kCFBooleanFalse)
-        }
-        defer {
-            if wasEnhanced {
-                AXUIElementSetAttributeValue(appElement, enhancedAttribute, kCFBooleanTrue)
-            }
-        }
+        AXUIElementCopyAttributeValue(appElement, Self.enhancedUserInterfaceAttribute, &enhanced)
+        guard (enhanced as? Bool) == true else { return nil }
+        AXUIElementSetAttributeValue(appElement, Self.enhancedUserInterfaceAttribute, kCFBooleanFalse)
+        return appElement
+    }
 
+    private func restoreEnhancedUserInterface(_ appElement: AXUIElement?) {
+        guard let appElement else { return }
+        AXUIElementSetAttributeValue(appElement, Self.enhancedUserInterfaceAttribute, kCFBooleanTrue)
+    }
+
+    private static let enhancedUserInterfaceAttribute = "AXEnhancedUserInterface" as CFString
+
+    /// One animation step: size and position only, any clamping is fixed by the final `applyFrame`.
+    private func applyIntermediateFrame(_ frame: CGRect, to window: AXUIElement) {
+        var size = frame.size
+        var origin = frame.origin
+        if let sizeValue = AXValueCreate(.cgSize, &size) {
+            AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue)
+        }
+        if let positionValue = AXValueCreate(.cgPoint, &origin) {
+            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, positionValue)
+        }
+    }
+
+    private func applyFrame(_ frame: CGRect, to window: AXUIElement) {
         // Size, position, size: the first resize may be clamped when moving between screens.
         var size = frame.size
         var origin = frame.origin
@@ -178,6 +275,23 @@ final class WindowMover {
     private func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
         let intersection = a.intersection(b)
         return intersection.isNull ? 0 : intersection.width * intersection.height
+    }
+}
+
+@MainActor
+private final class Animation {
+    let key: WindowKey
+    let window: AXUIElement
+    let target: CGRect
+    /// App whose enhanced user interface was turned off for the animation, if any.
+    let enhancedApp: AXUIElement?
+    var task: Task<Void, Never>?
+
+    init(key: WindowKey, window: AXUIElement, target: CGRect, enhancedApp: AXUIElement?) {
+        self.key = key
+        self.window = window
+        self.target = target
+        self.enhancedApp = enhancedApp
     }
 }
 
